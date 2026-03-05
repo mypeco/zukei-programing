@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>図形プログラミング教材</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    /* ドラッグ＆ドロップ時の視覚効果用クラス */
+    .drag-over { outline: 2px solid #6366f1; outline-offset: 2px; border-radius: 0.5rem; }
+    .dragging { opacity: 0.4; transform: scale(0.95); }
+    /* スクロールバーの非表示（見た目をスッキリさせるため） */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-neutral-100 font-sans text-neutral-800 h-screen overflow-hidden">
+
+  <div class="flex flex-col md:flex-row h-full p-4 gap-4">
+    
+    <!-- 左パネル：ブロックパレットとプログラム -->
+    <div class="w-full md:w-1/3 flex flex-col gap-4 h-full">
+      
+      <!-- ブロックパレット -->
+      <div class="bg-white p-4 rounded-xl shadow-sm shrink-0">
+        <h2 class="text-lg font-bold mb-3 flex items-center gap-2">
+          <i data-lucide="plus" class="w-5 h-5 text-neutral-500"></i>
+          ブロックを選ぶ
+        </h2>
+        <div class="flex flex-wrap gap-2" id="block-palette">
+          <!-- JSで動的に生成 -->
+        </div>
+      </div>
+
+      <!-- プログラム組み立てエリア -->
+      <div class="bg-white p-4 rounded-xl shadow-sm flex-1 flex flex-col min-h-0">
+        <div class="flex justify-between items-center mb-3 shrink-0">
+          <h2 class="text-lg font-bold">プログラム</h2>
+          <button onclick="clearProgram()" class="text-neutral-400 hover:text-red-500 transition-colors text-sm flex items-center gap-1">
+            <i data-lucide="trash-2" class="w-4 h-4"></i> 全部けす
+          </button>
+        </div>
+        
+        <!-- プログラムリスト -->
+        <div id="program-list" class="flex-1 overflow-y-auto pr-2 space-y-2 no-scrollbar">
+          <!-- JSで動的に生成 -->
+        </div>
+
+        <button onclick="executeProgram()" id="execute-btn" disabled class="mt-4 w-full bg-indigo-600 disabled:bg-neutral-300 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-indigo-700 transition-colors active:scale-[0.98] shrink-0">
+          <i data-lucide="play" class="w-5 h-5"></i>
+          かいてみる
+        </button>
+      </div>
+    </div>
+
+    <!-- 右パネル：キャンバスと設定 -->
+    <div class="w-full md:w-2/3 flex flex-col gap-4 min-h-0 h-full">
+      
+      <!-- ヘッダー：お題選択とヒント機能 -->
+      <div class="bg-white p-3 rounded-xl shadow-sm flex flex-wrap items-center justify-between gap-4 shrink-0">
+        <div class="flex items-center gap-3">
+          <i data-lucide="target" class="w-5 h-5 text-indigo-500"></i>
+          <select id="level-select" onchange="handleLevelChange(this.value)" class="bg-neutral-50 border border-neutral-200 text-neutral-800 text-sm rounded-lg focus:ring-indigo-500 focus:border-indigo-500 block p-2">
+            <!-- JSで動的に生成 -->
+          </select>
+        </div>
+
+        <div id="hint-container" class="flex items-center gap-2">
+          <span class="text-sm font-medium text-neutral-600">見本（ヒント）</span>
+          <button id="hint-toggle-btn" onclick="toggleHint()" class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors bg-indigo-500">
+            <span id="hint-toggle-knob" class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform translate-x-6"></span>
+          </button>
+          <i id="hint-icon" data-lucide="lightbulb" class="w-4 h-4 text-amber-500"></i>
+        </div>
+      </div>
+
+      <!-- キャンバスエリア -->
+      <div class="bg-white rounded-xl shadow-sm flex-1 flex flex-col overflow-hidden relative">
+        <div class="absolute top-3 left-3 flex items-center gap-2 text-neutral-400 font-bold pointer-events-none">
+          <i data-lucide="layout-grid" class="w-4 h-4"></i>
+          <span class="text-sm">1マス = 1cm</span>
+        </div>
+        <div id="canvas-container" class="flex-1 w-full h-full p-2 mt-8">
+          <canvas id="main-canvas" class="w-full h-full rounded-lg"></canvas>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    // --- 定義データ ---
+    const BLOCK_TYPES = {
+      FORWARD: { id: 'FORWARD', label: '前にすすむ', icon: 'arrow-right', color: 'bg-blue-500', defaultVal: 5, unit: 'cm' },
+      RIGHT: { id: 'RIGHT', label: '右にまわる', icon: 'rotate-cw', color: 'bg-green-500', defaultVal: 90, unit: '度' },
+      LEFT: { id: 'LEFT', label: '左にまわる', icon: 'rotate-ccw', color: 'bg-emerald-500', defaultVal: 90, unit: '度' },
+      COLOR: { id: 'COLOR', label: 'ペンの色', icon: 'palette', color: 'bg-purple-500', defaultVal: '#000000', type: 'color' }
+    };
+
+    const LEVELS = [
+      { id: 'free', title: 'じゆうにかく', program: [] },
+      { id: 'square_5', title: '正方形（1辺が5cm）', program: [
+          { id: 'FORWARD', value: 5 }, { id: 'LEFT', value: 90 },
+          { id: 'FORWARD', value: 5 }, { id: 'LEFT', value: 90 },
+          { id: 'FORWARD', value: 5 }, { id: 'LEFT', value: 90 },
+          { id: 'FORWARD', value: 5 }, { id: 'LEFT', value: 90 },
+        ]
+      },
+      { id: 'triangle_5', title: '正三角形（1辺が5cm）', program: [
+          { id: 'FORWARD', value: 5 }, { id: 'LEFT', value: 120 },
+          { id: 'FORWARD', value: 5 }, { id: 'LEFT', value: 120 },
+          { id: 'FORWARD', value: 5 }, { id: 'LEFT', value: 120 },
+        ]
+      },
+      { id: 'hexagon_4', title: '正六角形（1辺が4cm）', program: [
+          { id: 'FORWARD', value: 4 }, { id: 'LEFT', value: 60 },
+          { id: 'FORWARD', value: 4 }, { id: 'LEFT', value: 60 },
+          { id: 'FORWARD', value: 4 }, { id: 'LEFT', value: 60 },
+          { id: 'FORWARD', value: 4 }, { id: 'LEFT', value: 60 },
+          { id: 'FORWARD', value: 4 }, { id: 'LEFT', value: 60 },
+          { id: 'FORWARD', value: 4 }, { id: 'LEFT', value: 60 },
+        ]
+      }
+    ];
+
+    // --- 状態管理 ---
+    let program = [];
+    let selectedLevelId = 'square_5';
+    let showHint = true;
+    let hasExecuted = false;
+
+    // ドラッグ＆ドロップ状態
+    let draggedIdx = null;
+
+    // --- DOM要素 ---
+    const canvas = document.getElementById('main-canvas');
+    const ctx = canvas.getContext('2d');
+    const canvasContainer = document.getElementById('canvas-container');
+    const programListEl = document.getElementById('program-list');
+    const executeBtn = document.getElementById('execute-btn');
+
+    // --- 初期化処理 ---
+    function init() {
+      // レベル選択の生成
+      const selectEl = document.getElementById('level-select');
+      LEVELS.forEach(level => {
+        const option = document.createElement('option');
+        option.value = level.id;
+        option.textContent = level.title;
+        if (level.id === selectedLevelId) option.selected = true;
+        selectEl.appendChild(option);
+      });
+
+      // パレットの生成
+      const paletteEl = document.getElementById('block-palette');
+      Object.keys(BLOCK_TYPES).forEach(key => {
+        const type = BLOCK_TYPES[key];
+        const btn = document.createElement('button');
+        btn.onclick = () => addBlock(key);
+        btn.className = `${type.color} text-white px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium hover:opacity-90 transition-opacity active:scale-95`;
+        btn.innerHTML = `<i data-lucide="${type.icon}" class="w-4 h-4"></i>${type.label}`;
+        paletteEl.appendChild(btn);
+      });
+
+      // リサイズ監視
+      window.addEventListener('resize', resizeCanvas);
+      
+      // 初回レンダリング
+      lucide.createIcons();
+      resizeCanvas();
+      renderProgram();
+      updateHintUI();
+    }
+
+    // --- プログラム操作ロジック ---
+    function generateUid() {
+      return Math.random().toString(36).substr(2, 9);
+    }
+
+    function addBlock(blockType) {
+      program.push({
+        ...BLOCK_TYPES[blockType],
+        uid: generateUid(),
+        value: BLOCK_TYPES[blockType].defaultVal
+      });
+      hasExecuted = false;
+      renderProgram();
+      renderCanvas();
+    }
+
+    function removeBlock(uid) {
+      program = program.filter(b => b.uid !== uid);
+      hasExecuted = false;
+      renderProgram();
+      renderCanvas();
+    }
+
+    function updateBlockValue(uid, newValue) {
+      const block = program.find(b => b.uid === uid);
+      if (block) {
+        block.value = newValue;
+        hasExecuted = false;
+        renderCanvas();
+      }
+    }
+
+    function clearProgram() {
+      program = [];
+      hasExecuted = false;
+      renderProgram();
+      renderCanvas();
+    }
+
+    function executeProgram() {
+      hasExecuted = true;
+      renderCanvas();
+    }
+
+    function handleLevelChange(levelId) {
+      selectedLevelId = levelId;
+      hasExecuted = false;
+      program = [];
+      renderProgram();
+      renderCanvas();
+      
+      // 自由描画の時はヒントUIを隠す
+      const hintContainer = document.getElementById('hint-container');
+      hintContainer.style.display = levelId === 'free' ? 'none' : 'flex';
+    }
+
+    function toggleHint() {
+      showHint = !showHint;
+      updateHintUI();
+      renderCanvas();
+    }
+
+    function updateHintUI() {
+      const btn = document.getElementById('hint-toggle-btn');
+      const knob = document.getElementById('hint-toggle-knob');
+      const icon = document.getElementById('hint-icon');
+      
+      if (showHint) {
+        btn.classList.replace('bg-neutral-300', 'bg-indigo-500');
+        knob.classList.replace('translate-x-1', 'translate-x-6');
+        icon.setAttribute('data-lucide', 'lightbulb');
+        icon.classList.replace('text-neutral-400', 'text-amber-500');
+      } else {
+        btn.classList.replace('bg-indigo-500', 'bg-neutral-300');
+        knob.classList.replace('translate-x-6', 'translate-x-1');
+        icon.setAttribute('data-lucide', 'lightbulb-off');
+        icon.classList.replace('text-amber-500', 'text-neutral-400');
+      }
+      lucide.createIcons();
+    }
+
+    // --- ドラッグ＆ドロップロジック ---
+    function handleDragStart(e, index) {
+      draggedIdx = index;
+      e.dataTransfer.effectAllowed = 'move';
+      setTimeout(() => e.target.classList.add('dragging'), 0);
+    }
+
+    function handleDragEnd(e) {
+      e.target.classList.remove('dragging');
+      document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+      draggedIdx = null;
+    }
+
+    function handleDragOver(e) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+    }
+
+    function handleDragEnter(e, index) {
+      e.preventDefault();
+      if (index === draggedIdx) return;
+      document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+      const dropTarget = document.getElementById(`block-item-${index}`);
+      if (dropTarget) dropTarget.classList.add('drag-over');
+    }
+
+    function handleDrop(e, index) {
+      e.preventDefault();
+      document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+      
+      if (draggedIdx === null || draggedIdx === index) return;
+
+      const draggedItem = program.splice(draggedIdx, 1)[0];
+      program.splice(index, 0, draggedItem);
+      
+      hasExecuted = false;
+      renderProgram();
+      renderCanvas();
+    }
+
+    // --- レンダリング処理 ---
+    function renderProgram() {
+      executeBtn.disabled = program.length === 0;
+      
+      if (program.length === 0) {
+        programListEl.innerHTML = `
+          <div class="text-neutral-400 text-sm text-center mt-10 border-2 border-dashed border-neutral-200 p-6 rounded-xl">
+            上のパレットからブロックを選んで<br>ここに追加してください。
+          </div>
+        `;
+        return;
+      }
+
+      programListEl.innerHTML = program.map((block, index) => {
+        const inputHtml = block.type === 'color' 
+          ? `<input type="color" value="${block.value}" onchange="updateBlockValue('${block.uid}', this.value)" class="h-6 w-8 cursor-pointer rounded border-0 p-0 ml-auto">`
+          : `<div class="flex items-center gap-1 ml-auto bg-white/20 rounded px-2 py-1">
+               <input type="number" value="${block.value}" onchange="updateBlockValue('${block.uid}', this.value)" class="w-16 bg-transparent border-b border-white/50 text-white text-center focus:outline-none focus:border-white appearance-none">
+               <span class="text-xs">${block.unit}</span>
+             </div>`;
+
+        return `
+          <div id="block-item-${index}" class="flex items-center gap-2 transition-all duration-200" 
+               draggable="true" 
+               ondragstart="handleDragStart(event, ${index})" 
+               ondragend="handleDragEnd(event)"
+               ondragover="handleDragOver(event)"
+               ondragenter="handleDragEnter(event, ${index})"
+               ondrop="handleDrop(event, ${index})">
+            
+            <div class="cursor-grab active:cursor-grabbing text-neutral-400 hover:text-neutral-600 p-1">
+              <i data-lucide="grip-vertical" class="w-4 h-4"></i>
+            </div>
+            <div class="w-6 text-center text-xs text-neutral-400 font-mono">${index + 1}</div>
+            <div class="${block.color} text-white px-3 py-2 rounded-lg flex-1 flex items-center gap-3 shadow-sm">
+              <i data-lucide="${block.icon}" class="w-4 h-4 shrink-0"></i>
+              <span class="font-medium shrink-0">${block.label}</span>
+              ${inputHtml}
+              <button onclick="removeBlock('${block.uid}')" class="ml-2 opacity-60 hover:opacity-100 transition-opacity">
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      lucide.createIcons(); // アイコンを再描画
+    }
+
+    function resizeCanvas() {
+      if (canvasContainer) {
+        canvas.width = canvasContainer.clientWidth - 16; // padding分を調整
+        canvas.height = canvasContainer.clientHeight - 16;
+        renderCanvas();
+      }
+    }
+
+    function renderCanvas() {
+      const width = canvas.width;
+      const height = canvas.height;
+      
+      // 1. 全体をクリア
+      ctx.clearRect(0, 0, width, height);
+
+      // 2. グリッド線の描画（1マス＝50px＝1cm単位に設定）
+      const gridSize = 50;
+      
+      // スタート地点を中央より少し左下にして、図形が画面内に収まりやすくする
+      const startX = width / 2 - 2 * gridSize;
+      const startY = height / 2 + 2 * gridSize;
+
+      ctx.beginPath();
+      ctx.strokeStyle = '#e5e7eb'; // 薄いグレー
+      ctx.lineWidth = 1;
+      // 縦線
+      for (let x = startX % gridSize; x < width; x += gridSize) { ctx.moveTo(x, 0); ctx.lineTo(x, height); }
+      // 横線
+      for (let y = startY % gridSize; y < height; y += gridSize) { ctx.moveTo(0, y); ctx.lineTo(width, y); }
+      ctx.stroke();
+
+      // タートルの描画実行エンジン
+      const runTurtle = (prog, style) => {
+        let x = startX;
+        let y = startY;
+        let angle = 0; // 右向きスタート(0度)
+        
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.strokeStyle = style.color;
+        ctx.lineWidth = style.width;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (style.dash) ctx.setLineDash(style.dash);
+
+        prog.forEach(block => {
+          if (block.id === 'FORWARD') {
+            const distance = (parseFloat(block.value) || 0) * gridSize;
+            const radian = angle * (Math.PI / 180);
+            x = x + distance * Math.cos(radian);
+            y = y + distance * Math.sin(radian);
+            ctx.lineTo(x, y);
+          } else if (block.id === 'RIGHT') {
+            angle += parseFloat(block.value) || 0;
+          } else if (block.id === 'LEFT') {
+            angle -= parseFloat(block.value) || 0;
+          } else if (block.id === 'COLOR') {
+            ctx.stroke(); 
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.strokeStyle = block.value;
+          }
+        });
+        ctx.stroke();
+        ctx.setLineDash([]); 
+      };
+
+      // 3. ヒント（見本）の描画
+      const selectedLevel = LEVELS.find(l => l.id === selectedLevelId);
+      if (showHint && selectedLevel && selectedLevel.program.length > 0) {
+        runTurtle(selectedLevel.program, { color: '#93c5fd', width: 6, dash: [] }); 
+      }
+
+      // 4. スタート地点のマーカー描画（右向き）
+      ctx.beginPath();
+      ctx.arc(startX, startY, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ef4444'; // 赤
+      ctx.fill();
+      
+      ctx.beginPath();
+      ctx.moveTo(startX + 12, startY);
+      ctx.lineTo(startX + 5, startY - 5);
+      ctx.lineTo(startX + 5, startY + 5);
+      ctx.fillStyle = '#ef4444';
+      ctx.fill();
+
+      // 5. ユーザープログラムの描画
+      if (hasExecuted && program.length > 0) {
+        runTurtle(program, { color: '#1f2937', width: 3, dash: [] }); 
+      }
+    }
+
+    // アプリの起動
+    document.addEventListener('DOMContentLoaded', init);
+
+  </script>
+</body>
+</html>
